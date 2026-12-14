@@ -43,7 +43,15 @@ export const useStore = create((set, get) => ({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier, pin }),
     });
-    const data = await res.json();
+    if (res.status === 404) {
+      throw new Error('AUTH_ENDPOINT_UNAVAILABLE');
+    }
+    let data = {};
+    try {
+      data = await res.json();
+    } catch {
+      throw new Error('AUTH_ENDPOINT_UNAVAILABLE');
+    }
     if (!res.ok) throw new Error(data.error || 'Authentication failed');
     localStorage.setItem('aurum_jwt', data.token);
     localStorage.setItem('aurum_user', JSON.stringify(data.user));

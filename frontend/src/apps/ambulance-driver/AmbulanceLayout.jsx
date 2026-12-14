@@ -21,8 +21,8 @@ function LoginScreen({ onLogin }) {
       await login(callSign, pin);
       onLogin(callSign);
     } catch (err) {
-      // If backend is completely offline, allow offline demo fallback for unit testing
-      if (err.message?.includes('Failed to fetch')) {
+      // Fallback when backend is offline or running older branch without /api/auth/login
+      if (err.message === 'AUTH_ENDPOINT_UNAVAILABLE' || err.message?.includes('Failed to fetch')) {
         onLogin(callSign);
       } else {
         setError(err.message || 'Invalid unit PIN');
