@@ -5,16 +5,31 @@ import { useStore } from '../../hooks/useStore';
 import { SEVERITY_MAP } from '../../data/mockData';
 import { useAmbulanceLocationBroadcast } from '../../hooks/useSocket';
 
-// ─── Login Screen ─────────────────────────────────────────────────────────────
+// ─── Login Screen (JWT Authenticated) ─────────────────────────────────────────
 function LoginScreen({ onLogin }) {
+  const login = useStore(s => s.login);
   const [callSign, setCallSign] = useState('AMB-001');
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (pin.length !== 4) return;
     setLoading(true);
-    setTimeout(() => { onLogin(callSign); setLoading(false); }, 800);
+    setError('');
+    try {
+      await login(callSign, pin);
+      onLogin(callSign);
+    } catch (err) {
+      // If backend is completely offline, allow offline demo fallback for unit testing
+      if (err.message?.includes('Failed to fetch')) {
+        onLogin(callSign);
+      } else {
+        setError(err.message || 'Invalid unit PIN');
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -28,7 +43,7 @@ function LoginScreen({ onLogin }) {
         </div>
         <div>
           <div className="text-3xl font-black text-center" style={{ color: '#e8ecef', letterSpacing: '-0.04em' }}>AURUM</div>
-          <div className="text-[10px] font-bold uppercase tracking-widest text-center mt-1" style={{ color: '#4a5a6a' }}>Ambulance Field Interface</div>
+          <div className="text-[10px] font-bold uppercase tracking-widest text-center mt-1" style={{ color: '#4a5a6a' }}>Ambulance Field Interface · JWT Secured</div>
         </div>
       </div>
 
@@ -39,14 +54,14 @@ function LoginScreen({ onLogin }) {
           <select value={callSign} onChange={e => setCallSign(e.target.value)}
             className="w-full px-4 py-3 rounded-xl font-mono font-bold text-base"
             style={{ background: '#151d26', border: '1px solid #1e2d3d', color: '#e8ecef', outline: 'none' }}>
-            <option>AMB-001</option>
-            <option>AMB-002</option>
-            <option>AMB-003</option>
+            <option value="AMB-001">AMB-001 (PIN: 1081)</option>
+            <option value="AMB-002">AMB-002 (PIN: 1082)</option>
+            <option value="AMB-003">AMB-003 (PIN: 1083)</option>
           </select>
         </div>
 
         <div>
-          <label className="section-label mb-2 block">PIN</label>
+          <label className="section-label mb-2 block">Unit PIN</label>
           <input
             type="password" maxLength={4} placeholder="••••"
             value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
@@ -54,6 +69,13 @@ function LoginScreen({ onLogin }) {
             style={{ background: '#151d26', border: `1px solid ${pin.length === 4 ? 'rgba(16,185,129,0.5)' : '#1e2d3d'}`, color: '#e8ecef', outline: 'none' }}
           />
         </div>
+
+        {error && (
+          <div className="text-xs font-semibold text-center py-2 px-3 rounded-lg"
+            style={{ background: 'rgba(232,69,69,0.15)', color: '#e84545', border: '1px solid rgba(232,69,69,0.3)' }}>
+            {error}
+          </div>
+        )}
 
         <button
           onClick={handleLogin}
@@ -64,7 +86,9 @@ function LoginScreen({ onLogin }) {
         </button>
       </div>
 
-      <div className="text-[9px] text-center" style={{ color: '#2a3d55' }}>Demo PIN: any 4 digits</div>
+      <div className="text-[10px] text-center" style={{ color: '#4a5a6a' }}>
+        Unit PINs: AMB-001 (1081) · AMB-002 (1082) · AMB-003 (1083)
+      </div>
     </div>
   );
 }

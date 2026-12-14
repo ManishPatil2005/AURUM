@@ -14,10 +14,12 @@ def engineer_features(df):
     
     # Ordinal Encoding constraints mapping from prompt
     df['sex_encoded'] = df['sex'].map({'male': 1, 'female': 0})
-    df['cc_encoded'] = LabelEncoder().fit_transform(df['chief_complaint'])
-    df['moi_encoded'] = LabelEncoder().fit_transform(df['mechanism_of_injury'])
+    le_cc = LabelEncoder()
+    le_moi = LabelEncoder()
+    df['cc_encoded'] = le_cc.fit_transform(df['chief_complaint'])
+    df['moi_encoded'] = le_moi.fit_transform(df['mechanism_of_injury'])
     
-    return df
+    return df, le_cc, le_moi
 
 def train_apex():
     dir_path = os.path.dirname(__file__)
@@ -27,7 +29,7 @@ def train_apex():
     df = pd.read_csv(csv_path)
     
     print("Engineering features...")
-    df = engineer_features(df)
+    df, le_cc, le_moi = engineer_features(df)
     
     features = [
         'age', 'sex_encoded', 'cc_encoded', 'moi_encoded', 
@@ -82,7 +84,9 @@ def train_apex():
         pickle.dump(explainer, f)
     with open(os.path.join(models_dir, 'label_encoders.pkl'), 'wb') as f:
         pickle.dump({
-            'specialist': le_spec
+            'specialist': le_spec,
+            'chief_complaint': le_cc,
+            'mechanism_of_injury': le_moi
         }, f)
         
     print("✅ Training complete. Models saved in /backend/ml_engine/models/")

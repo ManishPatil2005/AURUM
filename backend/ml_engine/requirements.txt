@@ -10,5 +10,5 @@ psycopg2-binary
 sqlalchemy
 pydantic
 python-dotenv
-pulp
+pulp==2.9.0
 requests

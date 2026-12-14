@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { Toaster, toast } from 'react-hot-toast';
-import { Activity, Ambulance, Monitor, ChevronRight, Zap, Shield, Play } from 'lucide-react';
+import { Activity, Ambulance, Monitor, ChevronRight, Zap, Shield, Play, MapPin } from 'lucide-react';
+import { useStore } from '../hooks/useStore';
 
 function PulsingDot({ color = '#10b981' }) {
   return (
@@ -86,6 +87,9 @@ export default function Landing() {
 
   const navigate = useNavigate();
   const [hovered, setHovered] = useState(null);
+  const cities = useStore(s => s.cities);
+  const activeCity = useStore(s => s.activeCity);
+  const setActiveCity = useStore(s => s.setActiveCity);
 
   return (
     <div
@@ -105,11 +109,27 @@ export default function Landing() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
-          {/* Hackathon badge */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wider" style={{ background: 'rgba(139,92,246,0.1)', color: '#8b5cf6', border: '1px solid rgba(139,92,246,0.25)' }}>
-            <Zap size={10} />
-            IGNISIA · HC03 · Healthcare Track
+        <div className="flex items-center gap-3 flex-wrap">
+          {/* All-India Region Selector */}
+          <div className="flex items-center gap-1.5 bg-[#121820] border border-[#1e2d3d] px-2.5 py-1.5 rounded-lg">
+            <MapPin size={12} style={{ color: '#06b6d4' }} />
+            <select
+              value={activeCity?.id || 'pune'}
+              onChange={(e) => {
+                const selected = cities.find(c => c.id === e.target.value);
+                if (selected) {
+                  setActiveCity(selected);
+                  toast.success(`Region switched to ${selected.name} (${selected.emergency_number})`);
+                }
+              }}
+              className="bg-transparent text-xs text-slate-200 outline-none cursor-pointer font-medium"
+            >
+              {cities.map(c => (
+                <option key={c.id} value={c.id} style={{ background: '#0d1117', color: '#e8ecef' }}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
           </div>
           {/* Simulation Control */}
           <div className="flex items-center gap-2 bg-[#1a1f24] border border-[#2e3d4d] px-2 py-1 rounded-md">

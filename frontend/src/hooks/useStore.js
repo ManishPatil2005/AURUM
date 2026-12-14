@@ -15,13 +15,53 @@ import {
   MOCK_VITALS_HISTORY,
   MOCK_ROUTING_EVENTS,
 } from '../data/mockData';
+import { speakAlert } from '../utils/voiceAlerts';
 
 const RAW_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001';
 const BASE_URL = RAW_URL.replace(/\/$/, '');
 const API_BASE = `${BASE_URL}/api`;
 const WS_BASE = BASE_URL;
+const ML_BASE = (import.meta.env.VITE_ML_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '');
+
+const DEFAULT_CITIES = [
+  { id: 'pune', name: 'Pune, MH', lat: 18.5204, lng: 73.8567, zoom: 12, emergency_number: '108 / 112' },
+  { id: 'csn', name: 'Chhatrapati Sambhajinagar, MH', lat: 19.8762, lng: 75.3433, zoom: 12, emergency_number: '108 / 112' },
+  { id: 'mumbai', name: 'Mumbai, MH', lat: 19.0760, lng: 72.8777, zoom: 12, emergency_number: '108 / 112' },
+  { id: 'delhi', name: 'New Delhi, DL', lat: 28.6139, lng: 77.2090, zoom: 12, emergency_number: '102 / 112' },
+  { id: 'bengaluru', name: 'Bengaluru, KA', lat: 12.9716, lng: 77.5946, zoom: 12, emergency_number: '108 / 112' },
+  { id: 'hyderabad', name: 'Hyderabad, TS', lat: 17.3850, lng: 78.4867, zoom: 12, emergency_number: '108 / 112' },
+  { id: 'chennai', name: 'Chennai, TN', lat: 13.0827, lng: 80.2707, zoom: 12, emergency_number: '108 / 112' },
+];
 
 export const useStore = create((set, get) => ({
+  // ─── Auth & RBAC State ───────────────────────────────────────────────
+  authToken: typeof window !== 'undefined' ? localStorage.getItem('aurum_jwt') : null,
+  authUser: typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('aurum_user') || 'null') : null,
+  login: async (identifier, pin) => {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, pin }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Authentication failed');
+    localStorage.setItem('aurum_jwt', data.token);
+    localStorage.setItem('aurum_user', JSON.stringify(data.user));
+    set({ authToken: data.token, authUser: data.user });
+    return data.user;
+  },
+  logout: () => {
+    localStorage.removeItem('aurum_jwt');
+    localStorage.removeItem('aurum_user');
+    set({ authToken: null, authUser: null });
+  },
+
+  // ─── All-India City / District State ─────────────────────────────────
+  cities: DEFAULT_CITIES,
+  activeCity: DEFAULT_CITIES[0],
+  setActiveCity: (city) => set({ activeCity: city }),
+  activeSteps: [],
+
   // ─── Connection State ────────────────────────────────────────────────
   isConnected: false,
   ws: null,
@@ -93,9 +133,12 @@ export const useStore = create((set, get) => ({
         avail_ventilators: updates.avail_ventilators ?? activeHosp.avail_ventilators,
         current_load_pct: Math.round(((activeHosp.total_gen_beds - (updates.avail_gen_beds ?? activeHosp.avail_gen_beds)) / activeHosp.total_gen_beds) * 100) || activeHosp.current_load_pct
       };
+      const headers = { 'Content-Type': 'application/json' };
+      const token = get().authToken;
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       await fetch(`${API_BASE}/hospitals/${hospitalId}/resources`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload)
       });
     } catch (e) {
@@ -244,7 +287,9 @@ export const useStore = create((set, get) => ({
     // Setup Socket.IO
     if (!get().ws) {
       try {
-        const socket = io(WS_BASE);
+        const socket = io(WS_BASE, {
+          auth: { token: get().authToken || '' }
+        });
         socket.on('connect', () => {
           console.log('[AURUM] 🟢 Socket.io connected');
           set({ isConnected: true, ws: socket });
@@ -286,12 +331,47 @@ export const useStore = create((set, get) => ({
         socket.on('routing:decision', (data) => {
           console.log('[AURUM] 🧠 APEX/NEXUS Routing Decision:', data);
           get().addRoutingEvent(data);
-          get().updatePatientRouting(data.patient_id, data.routed_to_hospital_id, data.survivability_score);
+          const hospId = data.routed_to_hospital_id || data.assigned_hospital?.id;
+          const hospName = data.hospital_name || data.assigned_hospital?.name || hospId;
+          if (data.patient?.id || data.patient_id) {
+            get().updatePatientRouting(data.patient_id || data.patient?.id, hospId, data.survivability_score);
+          }
+          if (data.steps) set({ activeSteps: data.steps });
+          if (data.ambulance?.route) {
+            set(state => ({
+              ambulances: state.ambulances.map(a =>
+                (a.call_sign === data.ambulance.id || a.id === data.ambulance.id)
+                  ? { ...a, assigned_hospital_id: hospId, route: data.ambulance.route }
+                  : a
+              )
+            }));
+          }
+          speakAlert(`Dispatch confirmed. Proceed to ${hospName}.`);
           get().addNotification({
             type: 'alert',
             title: 'Incoming Dispatch',
-            message: `Patient ${data.patient_code || data.patient_id} routed to ${data.hospital_name || data.routed_to_hospital_id}.`,
+            message: `Patient ${data.patient_code || data.patient_id || 'SIM'} routed to ${hospName}.`,
           });
+        });
+        socket.on('routing:reroute', (data) => {
+          console.log('[AURUM] 🚨 Dynamic Reroute Received:', data);
+          const newHosp = data.new_assigned_hospital;
+          if (newHosp) {
+            set(state => ({
+              activeSteps: data.steps || state.activeSteps,
+              ambulances: state.ambulances.map(a =>
+                (a.call_sign === data.ambulance?.id || a.id === data.ambulance?.id || a.id === get().activeAmbulanceId)
+                  ? { ...a, assigned_hospital_id: newHosp.id, route: data.ambulance?.route || a.route }
+                  : a
+              )
+            }));
+            speakAlert(`Attention! Route diverted to ${newHosp.name}. ${data.reason || ''}`, 'high');
+            get().addNotification({
+              type: 'critical',
+              title: `REROUTED TO ${newHosp.name}`,
+              message: data.reason || 'Destination updated due to clinical or capacity change.',
+            });
+          }
         });
         socket.on('mce:triggered', (data) => {
           console.log('[AURUM] ⚡ MCE Batch Routed:', data);
@@ -308,7 +388,7 @@ export const useStore = create((set, get) => ({
     try {
       const patientId = vitals.patient_id || `pat-${Date.now()}`;
       
-      const apexRes = await fetch("http://localhost:8000/ml/predict", {
+      const apexRes = await fetch(`${ML_BASE}/ml/predict`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -324,7 +404,7 @@ export const useStore = create((set, get) => ({
       if (!apexRes.ok) throw new Error('APEX Predict failed');
       const apexData = await apexRes.json();
 
-      const routeRes = await fetch("http://localhost:8000/ml/route", {
+      const routeRes = await fetch(`${ML_BASE}/ml/route`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -1,93 +1,109 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Map, { Marker, Popup, NavigationControl, FullscreenControl, Source, Layer } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useStore } from '../../hooks/useStore';
 
-const STADIA_API_KEY = 'b95e9c8a-9839-4bcf-8836-83bad4afe0b2';
-const MAP_STYLE = `https://tiles.stadiamaps.com/styles/alidade_smooth.json?api_key=${STADIA_API_KEY}`;
-
-function getDistance(lat1, lon1, lat2, lon2) {
-  const p = 0.017453292519943295;
-  const c = Math.cos;
-  const a = 0.5 - c((lat2 - lat1) * p) / 2 +
-    c(lat1 * p) * c(lat2 * p) * (1 - c((lon2 - lon1) * p)) / 2;
-  return 12742 * Math.asin(Math.sqrt(a)); 
-}
+// Pure OpenStreetMap Raster Style (Zero API keys, 100% open-source & gov-sovereign)
+const OSM_MAP_STYLE = {
+  version: 8,
+  sources: {
+    osm: {
+      type: 'raster',
+      tiles: [
+        'https://a.tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://b.tile.openstreetmap.org/{z}/{x}/{y}.png',
+        'https://c.tile.openstreetmap.org/{z}/{x}/{y}.png'
+      ],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors · OSRM Navigation'
+    }
+  },
+  layers: [
+    {
+      id: 'osm-tiles',
+      type: 'raster',
+      source: 'osm',
+      minzoom: 0,
+      maxzoom: 19
+    }
+  ]
+};
 
 export default function MapEmbed({ targetHospitalId, height = '100%', showAllHospitals = true }) {
   const hospitals = useStore(s => s.hospitals);
   const ambulances = useStore(s => s.ambulances);
   const patients = useStore(s => s.patients);
-  const roadblocks = useStore(s => s.roadblocks); // Twist 2
-  const center = useMemo(() => ({ lat: 18.5204, lng: 73.8567 }), []);
+  const roadblocks = useStore(s => s.roadblocks);
+  const activeCity = useStore(s => s.activeCity);
 
   const [popupInfo, setPopupInfo] = useState(null);
+  const [osrmRoutes, setOsrmRoutes] = useState({});
+  const fetchedKeysRef = useRef(new Set());
 
   const [viewState, setViewState] = useState({
-    longitude: center.lng,
-    latitude: center.lat,
-    zoom: 12,
-    pitch: 45, // 2.5D building view
-    bearing: -17.6,
+    longitude: activeCity?.lng ?? 73.8567,
+    latitude: activeCity?.lat ?? 18.5204,
+    zoom: activeCity?.zoom ?? 12,
+    pitch: 25,
+    bearing: 0,
   });
 
+  // Fly to city when user switches region in All-India selector
+  useEffect(() => {
+    if (activeCity?.lat && activeCity?.lng) {
+      setViewState(v => ({
+        ...v,
+        latitude: activeCity.lat,
+        longitude: activeCity.lng,
+        zoom: activeCity.zoom || 12,
+      }));
+    }
+  }, [activeCity]);
+
+  // Fetch real OSRM OpenStreetMap road routes for assigned ambulances if no polyline is attached yet
+  useEffect(() => {
+    ambulances.forEach(async (a) => {
+      if (!a.assigned_hospital_id || (a.route && a.route.length > 2)) return;
+      const h = hospitals.find(hosp => hosp.id === a.assigned_hospital_id);
+      if (!h) return;
+      const key = `${a.id}:${a.current_lat.toFixed(3)},${a.current_lng.toFixed(3)}->${h.id}`;
+      if (fetchedKeysRef.current.has(key)) return;
+      fetchedKeysRef.current.add(key);
+
+      try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${a.current_lng},${a.current_lat};${h.lng},${h.lat}?overview=full&geometries=geojson`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          const coords = data.routes?.[0]?.geometry?.coordinates;
+          if (coords && coords.length >= 2) {
+            setOsrmRoutes(prev => ({ ...prev, [a.id]: coords }));
+          }
+        }
+      } catch {
+        // Fallback to straight line if offline
+      }
+    });
+  }, [ambulances, hospitals]);
+
   const displayHospitals = useMemo(() => {
-    // If showAllHospitals is on, limits don't apply
     if (showAllHospitals) return hospitals;
 
-    // Filter for active ambulances that are routing to a hospital
     const activeRouteHosps = new Set(
       ambulances
         .filter(a => ['en_route_to_hospital', 'en_route'].includes(a.status) && a.assigned_hospital_id)
         .map(a => a.assigned_hospital_id)
     );
-    
+
     if (activeRouteHosps.size > 0 && targetHospitalId) {
-      // Focus strictly on the target OR the active routing ones
       return hospitals.filter(h => activeRouteHosps.has(h.id) || h.id === targetHospitalId);
-    }
-    else if (activeRouteHosps.size > 0) {
-      // Focus strictly on the active routing node
+    } else if (activeRouteHosps.size > 0) {
       return hospitals.filter(h => activeRouteHosps.has(h.id));
-    }
-    else if (targetHospitalId) {
-      // Focus just on the selected one
+    } else if (targetHospitalId) {
       return hospitals.filter(h => h.id === targetHospitalId);
     }
-
-    // Default: Limit to 15 important hospitals if no routing/target is happening
     return hospitals.slice(0, 15);
   }, [hospitals, showAllHospitals, targetHospitalId, ambulances]);
-
-  const handleMapLoad = useCallback((evt) => {
-    const map = evt.target;
-    // Add 3D buildings layer for Stadia Maps
-    if (!map.getLayer('3d-buildings')) {
-      map.addLayer(
-        {
-          id: '3d-buildings',
-          source: 'openmaptiles',
-          'source-layer': 'building',
-          type: 'fill-extrusion',
-          minzoom: 15,
-          paint: {
-            'fill-extrusion-color': '#e4e0df',
-            'fill-extrusion-height': [
-              'interpolate', ['linear'], ['zoom'],
-              15, 0,
-              15.05, ['get', 'render_height']
-            ],
-            'fill-extrusion-base': [
-              'interpolate', ['linear'], ['zoom'],
-              15, 0,
-              15.05, ['get', 'render_min_height']
-            ],
-            'fill-extrusion-opacity': 0.8,
-          },
-        }
-      );
-    }
-  }, []);
 
   return (
     <div style={{ height, width: '100%', position: 'relative' }}>
@@ -95,24 +111,18 @@ export default function MapEmbed({ targetHospitalId, height = '100%', showAllHos
         {...viewState}
         onMove={evt => setViewState(evt.viewState)}
         style={{ width: '100%', height: '100%' }}
-        mapStyle={MAP_STYLE}
-        onLoad={handleMapLoad}
+        mapStyle={OSM_MAP_STYLE}
       >
         <NavigationControl position="top-right" />
         <FullscreenControl position="top-right" />
 
         {/* Dynamic Roadblocks */}
         {roadblocks?.map((rb, i) => (
-          <Marker
-              key={`rb-${i}`}
-              longitude={rb.lng}
-              latitude={rb.lat}
-              anchor="center"
-          >
+          <Marker key={`rb-${i}`} longitude={rb.lng} latitude={rb.lat} anchor="center">
             <div className="relative flex items-center justify-center">
-              <div 
-                className="absolute bg-rose-500 opacity-30 rounded-full animate-pulse pointer-events-none" 
-                style={{ width: `${rb.radius_km * 20}px`, height: `${rb.radius_km * 20}px` }} 
+              <div
+                className="absolute bg-rose-500 opacity-30 rounded-full animate-pulse pointer-events-none"
+                style={{ width: `${(rb.radius_km || 2) * 20}px`, height: `${(rb.radius_km || 2) * 20}px` }}
               />
               <div className="text-2xl bg-white rounded-full p-1 shadow-lg z-10 border-2 border-rose-500">
                 🚧
@@ -142,45 +152,43 @@ export default function MapEmbed({ targetHospitalId, height = '100%', showAllHos
                   width: isTarget ? '24px' : '16px',
                   height: isTarget ? '24px' : '16px',
                   borderRadius: '50%',
-                    backgroundColor: '#10b981', // green dot
+                  backgroundColor: isTarget ? '#0ea5e9' : '#10b981',
                   border: isTarget ? '3px solid white' : '2px solid white',
                   cursor: 'pointer',
-                  boxShadow: '0 0 10px rgba(0,0,0,0.3)',
+                  boxShadow: '0 0 10px rgba(0,0,0,0.4)',
                 }}
               />
             </Marker>
           );
         })}
 
-        
-        {/* Ambulance Routes */}
+        {/* Ambulance OSRM Road Routes */}
         {ambulances.map(a => {
-          if (a.assigned_hospital_id) {
-            const h = hospitals.find(h => h.id === a.assigned_hospital_id);
-            if (h) {
-              const data = {
-                type: 'Feature',
-                geometry: {
-                  type: 'LineString',
-                  coordinates: a.route ? a.route : [[a.current_lng, a.current_lat], [h.lng, h.lat]]
-                }
-              };
-              return (
-                <Source key={'src-'+a.id} id={'src-'+a.id} type="geojson" data={data}>
-                  <Layer
-                    id={'route-'+a.id}
-                    type="line"
-                    paint={{
-                      'line-color': '#0ea5e9',
-                      'line-width': 4,
-                      'line-dasharray': [2, 2]
-                    }}
-                  />
-                </Source>
-              );
-            }
-          }
-          return null;
+          if (!a.assigned_hospital_id) return null;
+          const h = hospitals.find(hosp => hosp.id === a.assigned_hospital_id);
+          if (!h) return null;
+          const coords = (a.route && a.route.length >= 2)
+            ? a.route
+            : (osrmRoutes[a.id] || [[a.current_lng, a.current_lat], [h.lng, h.lat]]);
+
+          const data = {
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: coords }
+          };
+
+          return (
+            <Source key={'src-' + a.id} id={'src-' + a.id} type="geojson" data={data}>
+              <Layer
+                id={'route-' + a.id}
+                type="line"
+                paint={{
+                  'line-color': '#0284c7',
+                  'line-width': 5,
+                  'line-opacity': 0.9
+                }}
+              />
+            </Source>
+          );
         })}
 
         {/* Ambulances */}
@@ -197,10 +205,10 @@ export default function MapEmbed({ targetHospitalId, height = '100%', showAllHos
           >
             <div
               style={{
-                width: '18px',
-                height: '18px',
-                backgroundColor: '#ef4444', // red ambulance
-                  animation: 'bounce-pulse 1.5s infinite',
+                width: '22px',
+                height: '22px',
+                backgroundColor: '#ef4444',
+                animation: 'bounce-pulse 1.5s infinite',
                 borderRadius: '50%',
                 border: '2px solid white',
                 cursor: 'pointer',
@@ -208,7 +216,7 @@ export default function MapEmbed({ targetHospitalId, height = '100%', showAllHos
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '10px'
+                fontSize: '11px'
               }}
               title={a.call_sign}
             >
@@ -249,5 +257,3 @@ export default function MapEmbed({ targetHospitalId, height = '100%', showAllHos
     </div>
   );
 }
-
-
