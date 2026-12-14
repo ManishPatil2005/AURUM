@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   CheckCircle, Navigation, AlertTriangle, ChevronRight,
-  MapPin, Clock, Heart, Wind, Thermometer, Activity
+  MapPin, Clock, Heart, Wind, Thermometer, Activity, Volume2, VolumeX
 } from 'lucide-react';
 import { useStore } from '../../hooks/useStore';
 import { MOCK_HOSPITALS, MOCK_ROUTING_EVENTS, SEVERITY_MAP } from '../../data/mockData';
@@ -9,10 +9,14 @@ import SurvivabilityScore from '../../components/shared/SurvivabilityScore';
 import SeverityBadge from '../../components/shared/SeverityBadge';
 import ShapPanel from '../../components/shared/ShapPanel';
 import MapEmbed from '../../components/shared/MapEmbed';
+import { isVoiceEnabled, setVoiceEnabled, speakAlert } from '../../utils/voiceAlerts';
 
 // ─── ETA Countdown Timer ─────────────────────────────────────────────────────
 function ETATimer({ initialMin }) {
-  const [sec, setSec] = useState(initialMin * 60);
+  const [sec, setSec] = useState((initialMin || 9) * 60);
+  useEffect(() => {
+    if (initialMin) setSec(initialMin * 60);
+  }, [initialMin]);
   useEffect(() => {
     const id = setInterval(() => setSec(s => Math.max(0, s - 1)), 1000);
     return () => clearInterval(id);
@@ -20,7 +24,7 @@ function ETATimer({ initialMin }) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return (
-    <div className="font-mono font-black tabular-nums" style={{ fontSize: 48, color: sec < 180 ? '#e84545' : '#10b981', letterSpacing: '-2px', lineHeight: 1 }}>
+    <div className="font-mono font-black tabular-nums" style={{ fontSize: 44, color: sec < 180 ? '#e84545' : '#10b981', letterSpacing: '-2px', lineHeight: 1 }}>
       {m}:{s.toString().padStart(2, '0')}
     </div>
   );
@@ -128,20 +132,62 @@ function NavigationScreen({ patient, hospital, routing, onArrive }) {
   const [accepted, setAccepted] = useState(false);
   const [showShap, setShowShap] = useState(false);
   const [rerouteAlert, setRerouteAlert] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(isVoiceEnabled());
   const hospitals = useStore(s => s.hospitals);
+  const activeSteps = useStore(s => s.activeSteps);
+  const activeRouteMeta = useStore(s => s.activeRouteMeta);
 
   const srs = patient?.survivability_score || 0.71;
-  const srsColor = srs >= 0.75 ? '#10b981' : srs >= 0.5 ? '#f59e0b' : '#e84545';
-  
-  const scored = routing?.all_hospitals_scored || [];
-  const secondary = hospitals.find(h => h.id === scored[1]?.hospital_id) || hospitals[1] || MOCK_HOSPITALS[1];
+  const etaMin = activeRouteMeta?.duration_min || routing?.transit_time_min || 8;
+  const distKm = activeRouteMeta?.distance_km || 4.2;
+  const nextStep = activeSteps?.[0];
+
+  const toggleVoice = () => {
+    const next = !voiceOn;
+    setVoiceEnabled(next);
+    setVoiceOn(next);
+    if (next) speakAlert(`Voice guidance active. En route to ${hospital?.name || 'hospital'}.`);
+  };
 
   return (
     <div className="flex flex-row-reverse h-full overflow-hidden">
 
-      {/* ── Map (top 60%) ─────────────────────────────────────────── */}
+      {/* ── Map (60%) ─────────────────────────────────────────── */}
       <div style={{ width: '60%', height: '100%', flexShrink: 0, position: 'relative', borderLeft: '1px solid #1e2d3d' }}>
         <MapEmbed targetHospitalId={hospital?.id} height="100%" showAllHospitals={true} />
+
+        {/* Live OSRM Turn-by-Turn HUD Overlay */}
+        <div className="absolute top-3 left-3 right-14 z-10 flex items-center justify-between gap-3 px-4 py-3 rounded-xl backdrop-blur-md"
+          style={{ background: 'rgba(8, 12, 16, 0.90)', border: '1px solid rgba(6, 182, 212, 0.35)', boxShadow: '0 8px 24px rgba(0,0,0,0.5)' }}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+              style={{ background: 'rgba(6, 182, 212, 0.15)', border: '1px solid rgba(6, 182, 212, 0.4)' }}>
+              <Navigation size={18} style={{ color: '#06b6d4' }} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[9px] font-bold uppercase tracking-widest flex items-center gap-2" style={{ color: '#06b6d4' }}>
+                <span>OSRM · OpenStreetMap Live Nav</span>
+                {nextStep?.distance_m ? <span className="font-mono text-amber-400">• {nextStep.distance_m} m</span> : null}
+              </div>
+              <div className="text-sm font-bold truncate capitalize mt-0.5" style={{ color: '#e8ecef' }}>
+                {nextStep?.instruction || `Proceed via optimal road route to ${hospital?.name || 'destination'}`}
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={toggleVoice}
+            title={voiceOn ? 'Mute Voice Guidance' : 'Enable Voice Guidance'}
+            className="shrink-0 p-2 rounded-lg transition-all"
+            style={{
+              background: voiceOn ? 'rgba(16,185,129,0.15)' : 'rgba(100,116,139,0.15)',
+              color: voiceOn ? '#10b981' : '#64748b',
+              border: `1px solid ${voiceOn ? 'rgba(16,185,129,0.35)' : '#1e2d3d'}`
+            }}
+          >
+            {voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
+        </div>
 
         {/* Vitals strip overlay */}
         <div className="absolute bottom-3 left-3 right-3 z-10 flex gap-2">
@@ -176,9 +222,9 @@ function NavigationScreen({ patient, hospital, routing, onArrive }) {
               </div>
             </div>
             <div className="text-right">
-              <ETATimer initialMin={9} />
-              <div className="text-[9px] mt-1" style={{ color: '#7a8a9a' }}>ETA</div>
-              <div className="text-[10px] font-mono font-semibold mt-0.5" style={{ color: '#f59e0b' }}>4.2 km</div>
+              <ETATimer initialMin={etaMin} />
+              <div className="text-[9px] mt-1" style={{ color: '#7a8a9a' }}>ETA (OSRM)</div>
+              <div className="text-[10px] font-mono font-semibold mt-0.5" style={{ color: '#f59e0b' }}>{distKm} km</div>
             </div>
           </div>
 
@@ -269,8 +315,8 @@ function NavigationScreen({ patient, hospital, routing, onArrive }) {
               <AlertTriangle size={22} style={{ color: '#e84545' }} />
               <span className="font-black text-lg" style={{ color: '#e84545' }}>ROUTE CHANGED</span>
             </div>
-            <div className="text-base font-bold mb-1" style={{ color: '#e8ecef' }}>New Destination: Lilavati Hospital</div>
-            <div className="text-xs mb-4" style={{ color: '#7a8a9a' }}>KEM reached capacity. Rerouted to Lilavati (2 min longer, better specialist match)</div>
+            <div className="text-base font-bold mb-1" style={{ color: '#e8ecef' }}>New Destination: {hospital?.name || 'Target Hospital'}</div>
+            <div className="text-xs mb-4" style={{ color: '#7a8a9a' }}>Previous facility reached capacity. Rerouted via OSRM to optimal specialist-ready hospital.</div>
             <div className="flex gap-2">
               <button onClick={() => setRerouteAlert(false)} className="flex-1 py-3 rounded-xl font-bold text-sm"
                 style={{ background: 'rgba(16,185,129,0.2)', color: '#10b981', border: '1px solid rgba(16,185,129,0.4)' }}>

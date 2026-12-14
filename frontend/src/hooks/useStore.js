@@ -61,6 +61,11 @@ export const useStore = create((set, get) => ({
   activeCity: DEFAULT_CITIES[0],
   setActiveCity: (city) => set({ activeCity: city }),
   activeSteps: [],
+  activeRouteMeta: { distance_km: null, duration_min: null, source: 'osrm' },
+  setActiveRouteMeta: (meta, steps) => set(state => ({
+    activeRouteMeta: meta || state.activeRouteMeta,
+    activeSteps: steps && steps.length > 0 ? steps : state.activeSteps,
+  })),
 
   // ─── Connection State ────────────────────────────────────────────────
   isConnected: false,
