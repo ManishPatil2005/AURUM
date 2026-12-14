@@ -3,28 +3,30 @@ import Map, { Marker, Popup, NavigationControl, FullscreenControl, Source, Layer
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useStore } from '../../hooks/useStore';
 
-// Dark Tactical OpenStreetMap Style (Carto Dark Matter backed by OpenStreetMap — zero API key)
-const OSM_DARK_STYLE = {
+// 100% Pure Official OpenStreetMap Raster Style (Zero API keys, no Carto/Stadia)
+const OSM_PURE_STYLE = {
   version: 8,
   sources: {
-    osm_dark: {
+    osm: {
       type: 'raster',
-      tiles: [
-        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png'
-      ],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '© OpenStreetMap contributors · © CARTO · OSRM Routing'
+      attribution: '© OpenStreetMap contributors · OSRM Navigation'
     }
   },
   layers: [
     {
-      id: 'osm-dark-tiles',
+      id: 'osm-tiles',
       type: 'raster',
-      source: 'osm_dark',
+      source: 'osm',
       minzoom: 0,
-      maxzoom: 19
+      maxzoom: 19,
+      paint: {
+        'raster-saturation': -0.75,
+        'raster-brightness-max': 0.42,
+        'raster-brightness-min': 0.04,
+        'raster-contrast': 0.25
+      }
     }
   ]
 };
@@ -128,7 +130,7 @@ export default function MapEmbed({ targetHospitalId, height = '100%', showAllHos
         {...viewState}
         onMove={evt => setViewState(evt.viewState)}
         style={{ width: '100%', height: '100%' }}
-        mapStyle={OSM_DARK_STYLE}
+        mapStyle={OSM_PURE_STYLE}
       >
         <NavigationControl position="top-right" />
         <FullscreenControl position="top-right" />
